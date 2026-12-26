@@ -45,23 +45,25 @@ jobs:
 
       - name: Validate manifest versions
         run: |
-          python3 - <<'PY'
-          import json, os, re, sys
-          tag = os.environ['GITHUB_REF_NAME']
-          if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
-              sys.exit(f'::error::Tag {tag} must look like v0.1.0')
-          version = tag[1:]
-          versions = {
-              'package.json': json.load(open('package.json'))['version'],
-              'src-tauri/tauri.conf.json': json.load(open('src-tauri/tauri.conf.json'))['version'],
+          node <<'JS'
+          const fs = require('fs');
+          const tag = process.env.GITHUB_REF_NAME;
+          if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
+            console.error(`::error::Tag ${tag} must look like v0.1.0`);
+            process.exit(1);
           }
-          cargo = open('src-tauri/Cargo.toml').read()
-          match = re.search(r'^version = "([^"]+)"', cargo, re.MULTILINE)
-          versions['src-tauri/Cargo.toml'] = match.group(1) if match else None
-          wrong = {name: found for name, found in versions.items() if found != version}
-          if wrong:
-              sys.exit(f'::error::Tag version {version} does not match manifests: {wrong}')
-          PY
+          const version = tag.slice(1);
+          const versions = {
+            'package.json': JSON.parse(fs.readFileSync('package.json', 'utf8')).version,
+            'src-tauri/tauri.conf.json': JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8')).version,
+            'src-tauri/Cargo.toml': fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "([^"]+)"/m)?.[1],
+          };
+          const wrong = Object.entries(versions).filter(([, found]) => found !== version);
+          if (wrong.length) {
+            console.error(`::error::Tag version ${version} does not match manifests: ${JSON.stringify(Object.fromEntries(wrong))}`);
+            process.exit(1);
+          }
+          JS
 
       - name: Install frontend dependencies
         run: npm ci
