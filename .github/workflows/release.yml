@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-latest
+            name: linux
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux WebView dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Validate manifest versions
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require('fs');
+          const tag = process.env.GITHUB_REF_NAME;
+          if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
+            console.error(`::error::Tag ${tag} must look like v0.1.0`);
+            process.exit(1);
+          }
+          const version = tag.slice(1);
+          const versions = {
+            'package.json': JSON.parse(fs.readFileSync('package.json', 'utf8')).version,
+            'src-tauri/tauri.conf.json': JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8')).version,
+            'src-tauri/Cargo.toml': fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "([^"]+)"/m)?.[1],
+          };
+          const wrong = Object.entries(versions).filter(([, found]) => found !== version);
+          if (wrong.length) {
+            console.error(`::error::Tag version ${version} does not match manifests: ${JSON.stringify(Object.fromEntries(wrong))}`);
+            process.exit(1);
+          }
+          JS
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Pixelcache ${{ github.ref_name }}"
+          releaseBody: "Download the installer or portable package for your platform below."
+          releaseDraft: false
+          prerelease: false
