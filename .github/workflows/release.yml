@@ -44,6 +44,7 @@ jobs:
           workspaces: src-tauri
 
       - name: Validate manifest versions
+        shell: bash
         run: |
           node <<'JS'
           const fs = require('fs');
