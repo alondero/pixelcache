@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-latest
+            name: linux
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux WebView dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Validate manifest versions
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          tag = os.environ['GITHUB_REF_NAME']
+          if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
+              sys.exit(f'::error::Tag {tag} must look like v0.1.0')
+          version = tag[1:]
+          versions = {
+              'package.json': json.load(open('package.json'))['version'],
+              'src-tauri/tauri.conf.json': json.load(open('src-tauri/tauri.conf.json'))['version'],
+          }
+          cargo = open('src-tauri/Cargo.toml').read()
+          match = re.search(r'^version = "([^"]+)"', cargo, re.MULTILINE)
+          versions['src-tauri/Cargo.toml'] = match.group(1) if match else None
+          wrong = {name: found for name, found in versions.items() if found != version}
+          if wrong:
+              sys.exit(f'::error::Tag version {version} does not match manifests: {wrong}')
+          PY
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Pixelcache ${{ github.ref_name }}"
+          releaseBody: "Download the installer or portable package for your platform below."
+          releaseDraft: false
+          prerelease: false
